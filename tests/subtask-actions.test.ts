@@ -184,6 +184,7 @@ describe('subtask actions', () => {
     vi.clearAllMocks();
     authMock.mockResolvedValue({ userId: 'owner-A' });
     prismaMock.$transaction.mockImplementation((callback: (tx: object) => unknown) => callback({ todo: todoMock, todoSubtask: subtaskMock, todoRecurrence: recurrenceMock }));
+    todoMock.findFirst.mockResolvedValue({ id: parentId, completed: true });
     todoMock.updateMany.mockResolvedValue({ count: 1 });
     await updateTodoAction({ id: parentId, title: 'Parent', completed: false, completionIntent: 'set' });
     expect(subtaskMock.updateMany).toHaveBeenCalledWith({ where: { todoId: parentId, user_id: 'owner-A' }, data: { completed: false } });

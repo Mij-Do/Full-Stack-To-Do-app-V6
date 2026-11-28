@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ITodoSubtask } from '@/interfaces';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,10 +10,11 @@ const EMPTY_SUBTASKS: ITodoSubtask[] = [];
 
 export default function SubtaskChecklist({ todoId, initialSubtasks = EMPTY_SUBTASKS }: { todoId: string; initialSubtasks?: ITodoSubtask[] }) {
   const [subtasks, setSubtasks] = useState(initialSubtasks);
-  useEffect(() => {
-    const refresh = window.setTimeout(() => setSubtasks(initialSubtasks), 0);
-    return () => window.clearTimeout(refresh);
-  }, [initialSubtasks]);
+  const [syncedInitialSubtasks, setSyncedInitialSubtasks] = useState(initialSubtasks);
+  if (initialSubtasks !== syncedInitialSubtasks) {
+    setSyncedInitialSubtasks(initialSubtasks);
+    setSubtasks(initialSubtasks);
+  }
   const [expanded, setExpanded] = useState(true);
   const [title, setTitle] = useState('');
   const [editing, setEditing] = useState<string | null>(null);

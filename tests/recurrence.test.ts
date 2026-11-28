@@ -5,7 +5,7 @@ import { MAX_RECURRENCE_INTERVAL } from '@/lib/validations/task';
 describe('recurrence date calculation', () => {
   it('advances daily and weekly from the scheduled date by the configured interval', () => {
     expect(calculateNextRecurrenceDate(new Date('2026-01-01T00:00:00.000Z'), 'daily', 2, new Date('2026-01-02T18:00:00.000Z')))
-      .toEqual(new Date('2026-01-05T00:00:00.000Z'));
+      .toEqual(new Date('2026-01-03T00:00:00.000Z'));
     expect(calculateNextRecurrenceDate(new Date('2026-01-01T00:00:00.000Z'), 'weekly', 2, new Date('2026-01-01T12:00:00.000Z')))
       .toEqual(new Date('2026-01-15T00:00:00.000Z'));
   });

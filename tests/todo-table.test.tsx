@@ -32,7 +32,7 @@ vi.mock('@/prisma/actions/subtask.action', () => ({
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: ToastProvider });
 const notificationRegion = () => screen.getByRole('region', { name: 'Notifications' });
 const notificationMessage = (message: string | RegExp) => within(notificationRegion()).getByText(message);
-const notificationItems = () => within(notificationRegion()).getAllByRole('listitem');
+const notificationItems = () => within(notificationRegion()).queryAllByRole('listitem');
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -74,6 +74,7 @@ const visibleTitles = () =>
 describe('TodoTable component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(updateTodoAction).mockReset();
   });
 
   it('renders a todo row', () => {
@@ -362,7 +363,7 @@ describe('TodoTable component', () => {
       .mockReturnValueOnce(secondToggle.promise);
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    render(<TodoTable todos={todos} />);
+    const { rerender } = render(<TodoTable todos={todos} />);
     const user = userEvent.setup();
 
     await user.click(screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' })[0]);
@@ -399,10 +400,11 @@ describe('TodoTable component', () => {
     ).toBe(true);
 
     secondToggle.resolve();
+    rerender(<TodoTable todos={todos.map((todo) => todo.id === '2' ? { ...todo, completed: false } : todo)} />);
     await waitFor(() =>
       expect(
-        screen.getAllByRole('checkbox', { name: 'Mark Second Todo as active' }).every(
-          (checkbox) => !checkbox.hasAttribute('disabled')
+        screen.getAllByRole('checkbox', { name: 'Mark Second Todo as completed' }).every(
+          (checkbox) => checkbox.getAttribute('aria-checked') === 'false' && !checkbox.hasAttribute('disabled')
         )
       ).toBe(true)
     );
@@ -487,6 +489,70 @@ describe('TodoTable component', () => {
     ).toBe(true);
     expect(errorSpy).toHaveBeenCalledWith('Failed to update completion status', expect.any(Error));
     errorSpy.mockRestore();
+  });
+
+  it('keeps a successful toggle through unrelated refreshes until server props confirm it', async () => {
+    const firstToggle = deferred();
+    const secondToggle = deferred();
+    vi.mocked(toggleTodoAction)
+      .mockReturnValueOnce(firstToggle.promise)
+      .mockReturnValueOnce(secondToggle.promise);
+
+    const { rerender } = render(<TodoTable todos={todos} />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' })[0]);
+    firstToggle.resolve();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' }).every(
+          (checkbox) => !checkbox.hasAttribute('disabled')
+        )
+      ).toBe(true)
+    );
+
+    await user.click(screen.getAllByRole('checkbox', { name: 'Mark Second Todo as completed' })[0]);
+    secondToggle.resolve();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('checkbox', { name: 'Mark Second Todo as active' }).every(
+          (checkbox) => !checkbox.hasAttribute('disabled')
+        )
+      ).toBe(true)
+    );
+    const unrelatedRefresh = todos.map((todo) =>
+      todo.id === '2' ? { ...todo, completed: true } : todo
+    );
+    rerender(<TodoTable todos={unrelatedRefresh} />);
+
+    expect(
+      screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' }).every(
+        (checkbox) => checkbox.getAttribute('aria-checked') === 'true'
+      )
+    ).toBe(true);
+
+    const confirmingRefresh = unrelatedRefresh.map((todo) =>
+      todo.id === '1' ? { ...todo, completed: true } : todo
+    );
+    rerender(<TodoTable todos={confirmingRefresh} />);
+    expect(
+      screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' }).every(
+        (checkbox) => checkbox.getAttribute('aria-checked') === 'true'
+      )
+    ).toBe(true);
+
+    rerender(
+      <TodoTable
+        todos={confirmingRefresh.map((todo) =>
+          todo.id === '1' ? { ...todo, completed: false } : todo
+        )}
+      />
+    );
+    expect(
+      screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' }).every(
+        (checkbox) => checkbox.getAttribute('aria-checked') === 'false'
+      )
+    ).toBe(true);
   });
 
   it('searches over title and description and updates results immediately', async () => {
@@ -641,7 +707,7 @@ describe('TodoTable component', () => {
     const d = deferred();
     vi.mocked(toggleTodoAction).mockReturnValue(d.promise);
 
-    render(<TodoTable todos={todos} />);
+    const { rerender } = render(<TodoTable todos={todos} />);
     const user = userEvent.setup();
 
     await user.click(screen.getByRole('button', { name: 'Active' }));
@@ -657,8 +723,11 @@ describe('TodoTable component', () => {
     expect(screen.getByRole('button', { name: 'Newest first' })).toHaveAttribute('aria-pressed', 'false');
 
     d.resolve();
+    rerender(<TodoTable todos={todos.map((todo) => todo.id === '3' ? { ...todo, completed: true } : todo)} />);
 
-    await waitFor(() => expect(screen.getAllByText('Third Todo').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryAllByText('Third Todo')).toHaveLength(0));
+    expect(screen.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Oldest first' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('renders long unbroken titles and truncates long descriptions in previews', () => {
@@ -1200,12 +1269,32 @@ describe('TodoTable component', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
     expect(await within(notificationRegion()).findByText("Couldn't create the task. Please try again.")).toBeInTheDocument();
 
-    await user.keyboard('{Escape}');
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: /New ToDo/ }));
     dialog = await screen.findByRole('dialog');
 
     expect(notificationMessage("Couldn't create the task. Please try again.")).toBeInTheDocument();
+  });
+
+  it('dismisses the active toast with Escape before closing the dialog', async () => {
+    vi.mocked(createTodoAction).mockRejectedValueOnce(new Error('private server details'));
+
+    render(<AddTodoForm />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /New ToDo/ }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Title'), 'New Task Title');
+    await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    const message = "Couldn't create the task. Please try again.";
+    expect(await within(notificationRegion()).findByText(message)).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(within(notificationRegion()).queryByText(message)).not.toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('closes the create dialog after success without showing an error', async () => {
@@ -1308,10 +1397,17 @@ describe('TodoTable component', () => {
     const user = userEvent.setup();
     await user.click(screen.getAllByLabelText('Edit todo')[0]);
     let dialog = await screen.findByRole('dialog');
+    const titleField = within(dialog).getByLabelText('Edit Title');
+    await user.clear(titleField);
+    await user.type(titleField, 'Updated First Todo');
     await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    expect(updateTodoAction).toHaveBeenCalledWith(expect.objectContaining({
+      id: '1',
+      title: 'Updated First Todo',
+    }));
     expect(await within(notificationRegion()).findByText("Couldn't save your changes. Please try again.")).toBeInTheDocument();
 
-    await user.keyboard('{Escape}');
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await user.click(screen.getAllByLabelText('Edit todo')[0]);
     dialog = await screen.findByRole('dialog');

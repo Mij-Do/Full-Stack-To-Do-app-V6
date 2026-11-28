@@ -30,9 +30,11 @@ interface IProps {
 
 type TodoAction =
   | { type: 'delete'; id: string }
-  | { type: 'toggle'; id: string; completed: boolean }
-  | { type: 'rollback-toggle'; id: string; completed: boolean }
   | { type: 'restore'; todo: ITodos; index: number };
+
+type TodoToggleOverride = { completed: boolean; status: 'pending' | 'committed' };
+
+type TodoToggleState = { source: ITodos[]; overrides: Map<string, TodoToggleOverride> };
 
 type StatusFilter = 'all' | 'active' | 'completed';
 
@@ -98,18 +100,10 @@ export default function TodoTable({
   emptyMessage = "You don't have any todos yet.",
 }: IProps) {
   const toast = useToast();
-  const [todos, updateTodos] = useOptimistic<ITodos[], TodoAction>(initialTodos, (state, action) => {
+  const [optimisticTodos, updateTodos] = useOptimistic<ITodos[], TodoAction>(initialTodos, (state, action) => {
     switch (action.type) {
       case 'delete':
         return state.filter((todo) => todo.id !== action.id);
-      case 'toggle':
-        return state.map((todo) =>
-          todo.id === action.id ? { ...todo, completed: action.completed } : todo
-        );
-      case 'rollback-toggle':
-        return state.map((todo) =>
-          todo.id === action.id ? { ...todo, completed: action.completed } : todo
-        );
       case 'restore': {
         if (state.some((todo) => todo.id === action.todo.id)) return state;
         const index = Math.min(action.index, state.length);
@@ -119,9 +113,30 @@ export default function TodoTable({
         return state;
     }
   });
-
   const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
   const pendingIdsRef = useRef<Record<string, boolean>>({});
+  const [toggleState, setToggleState] = useState<TodoToggleState>(() => ({
+    source: initialTodos,
+    overrides: new Map(),
+  }));
+  if (toggleState.source !== initialTodos) {
+    const incomingTodos = new Map(initialTodos.map((todo) => [todo.id, todo] as const));
+    setToggleState({
+      source: initialTodos,
+      overrides: new Map(
+        [...toggleState.overrides].filter(([id, override]) => {
+          if (override.status === 'pending') return true;
+          const serverTodo = incomingTodos.get(id);
+          return serverTodo !== undefined && serverTodo.completed !== override.completed;
+        })
+      ),
+    });
+  }
+  const todos = optimisticTodos.map((todo) => {
+    const override = toggleState.overrides.get(todo.id);
+    return override === undefined ? todo : { ...todo, completed: override.completed };
+  });
+
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -141,31 +156,35 @@ export default function TodoTable({
   const handleToggle = async (todo: ITodos) => {
     if (pendingIdsRef.current[todo.id]) return;
 
-    const previousCompleted = todo.completed;
-    const nextCompleted = !previousCompleted;
+    const nextCompleted = !todo.completed;
     setError(null);
+    setToggleState((current) => {
+      const overrides = new Map(current.overrides);
+      overrides.set(todo.id, { completed: nextCompleted, status: 'pending' });
+      return { ...current, overrides };
+    });
     setPending(todo.id, true);
 
     try {
-      await new Promise<void>((resolve) => {
-        startTransition(async () => {
-          updateTodos({ type: 'toggle', id: todo.id, completed: nextCompleted });
-
-          try {
-            await toggleTodoAction({ id: todo.id, completed: nextCompleted });
-          } catch (actionError) {
-            console.error('Failed to update completion status', actionError);
-            updateTodos({
-              type: 'rollback-toggle',
-              id: todo.id,
-              completed: previousCompleted,
-            });
-            setError('Failed to update the task status. The change was reverted, please try again.');
-          } finally {
-            resolve();
-          }
-        });
+      await toggleTodoAction({ id: todo.id, completed: nextCompleted });
+      setToggleState((current) => {
+        const overrides = new Map(current.overrides);
+        const serverTodo = current.source.find((item) => item.id === todo.id);
+        if (!serverTodo || serverTodo.completed === nextCompleted) {
+          overrides.delete(todo.id);
+        } else {
+          overrides.set(todo.id, { completed: nextCompleted, status: 'committed' });
+        }
+        return { ...current, overrides };
       });
+    } catch (actionError) {
+      console.error('Failed to update completion status', actionError);
+      setToggleState((current) => {
+        const overrides = new Map(current.overrides);
+        overrides.delete(todo.id);
+        return { ...current, overrides };
+      });
+      setError('Failed to update the task status. The change was reverted, please try again.');
     } finally {
       setPending(todo.id, false);
     }
