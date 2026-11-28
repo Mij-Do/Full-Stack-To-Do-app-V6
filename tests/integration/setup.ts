@@ -7,7 +7,7 @@ const originalNodeEnv = process.env.NODE_ENV;
 const hadNodeEnv = Object.prototype.hasOwnProperty.call(process.env, 'NODE_ENV');
 let environmentLoadFailed = false;
 try {
-  process.env.NODE_ENV = 'development';
+  Reflect.set(process.env, 'NODE_ENV', 'development');
   loadEnvConfig(process.cwd(), true, {
     info: () => {},
     error: () => { environmentLoadFailed = true; },
