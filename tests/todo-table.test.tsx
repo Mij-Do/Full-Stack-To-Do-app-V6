@@ -260,9 +260,10 @@ describe('TodoTable component', () => {
 
     await waitFor(() =>
       expect(
-        screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' })[0]
-      ).toHaveAttribute('aria-checked', 'false')
+        screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' })[0]
+      ).toHaveAttribute('aria-checked', 'true')
     );
+    expect(screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' })[0]).not.toBeDisabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
@@ -346,8 +347,8 @@ describe('TodoTable component', () => {
     toggle.resolve();
     await waitFor(() =>
       expect(
-        screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' }).every(
-          (checkbox) => !checkbox.hasAttribute('disabled')
+        screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' }).every(
+          (checkbox) => checkbox.getAttribute('aria-checked') === 'true' && !checkbox.hasAttribute('disabled')
         )
       ).toBe(true)
     );
@@ -511,17 +512,17 @@ describe('TodoTable component', () => {
       ).toBe(true)
     );
 
-    await user.click(screen.getAllByRole('checkbox', { name: 'Mark Second Todo as completed' })[0]);
+    await user.click(screen.getAllByRole('checkbox', { name: 'Mark Second Todo as active' })[0]);
     secondToggle.resolve();
     await waitFor(() =>
       expect(
-        screen.getAllByRole('checkbox', { name: 'Mark Second Todo as active' }).every(
+        screen.getAllByRole('checkbox', { name: 'Mark Second Todo as completed' }).every(
           (checkbox) => !checkbox.hasAttribute('disabled')
         )
       ).toBe(true)
     );
     const unrelatedRefresh = todos.map((todo) =>
-      todo.id === '2' ? { ...todo, completed: true } : todo
+      todo.id === '3' ? { ...todo, title: 'Updated Third Todo' } : todo
     );
     rerender(<TodoTable todos={unrelatedRefresh} />);
 
@@ -553,6 +554,44 @@ describe('TodoTable component', () => {
         (checkbox) => checkbox.getAttribute('aria-checked') === 'false'
       )
     ).toBe(true);
+  });
+
+  it('restores the previous committed toggle when a later toggle fails, including across a props refresh', async () => {
+    const firstToggle = deferred();
+    const secondToggle = deferred();
+    vi.mocked(toggleTodoAction)
+      .mockReturnValueOnce(firstToggle.promise)
+      .mockReturnValueOnce(secondToggle.promise);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rerender } = render(<TodoTable todos={todos} />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' })[0]);
+    firstToggle.resolve();
+    await waitFor(() =>
+      expect(screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' })[0]).not.toBeDisabled()
+    );
+
+    await user.click(screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' })[0]);
+    rerender(<TodoTable todos={todos.map((todo) => todo.id === '3' ? { ...todo, title: 'Refreshed Third Todo' } : todo)} />);
+    expect(screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' })[0]).toHaveAttribute('aria-checked', 'false');
+
+    secondToggle.reject(new Error('second toggle failed'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/Failed to update the task status/));
+    expect(screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' }).every(
+      (checkbox) => checkbox.getAttribute('aria-checked') === 'true' && !checkbox.hasAttribute('disabled')
+    )).toBe(true);
+
+    rerender(<TodoTable todos={todos.map((todo) => todo.id === '1' ? { ...todo, completed: true } : todo)} />);
+    expect(screen.getAllByRole('checkbox', { name: 'Mark First Todo as active' }).every(
+      (checkbox) => checkbox.getAttribute('aria-checked') === 'true'
+    )).toBe(true);
+    rerender(<TodoTable todos={todos.map((todo) => todo.id === '1' ? { ...todo, completed: false } : todo)} />);
+    expect(screen.getAllByRole('checkbox', { name: 'Mark First Todo as completed' }).every(
+      (checkbox) => checkbox.getAttribute('aria-checked') === 'false'
+    )).toBe(true);
+    expect(errorSpy).toHaveBeenCalledWith('Failed to update completion status', expect.any(Error));
+    errorSpy.mockRestore();
   });
 
   it('searches over title and description and updates results immediately', async () => {

@@ -157,6 +157,7 @@ export default function TodoTable({
     if (pendingIdsRef.current[todo.id]) return;
 
     const nextCompleted = !todo.completed;
+    const previousOverride = toggleState.overrides.get(todo.id);
     setError(null);
     setToggleState((current) => {
       const overrides = new Map(current.overrides);
@@ -181,7 +182,11 @@ export default function TodoTable({
       console.error('Failed to update completion status', actionError);
       setToggleState((current) => {
         const overrides = new Map(current.overrides);
-        overrides.delete(todo.id);
+        if (previousOverride) {
+          overrides.set(todo.id, previousOverride);
+        } else {
+          overrides.delete(todo.id);
+        }
         return { ...current, overrides };
       });
       setError('Failed to update the task status. The change was reverted, please try again.');
